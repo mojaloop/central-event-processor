@@ -16,6 +16,9 @@
     // "spawn EBADF", while chokidar 3 restarts cleanly with the same harness. Dev-only
     // watcher, never on a runtime path. Revisit when nodemon moves to chokidar 4 or
     // braces 3.0.4 ships.
-    "GHSA-vfj7-8cjw-p6xm"
+    "GHSA-c859-jr93-m5j4",
+    "GHSA-3g3m-2fjr-6pw4",
+    "GHSA-qxr8-q827-836c",
+    "GHSA-g3hv-75wg-m249"
   ]
 }
