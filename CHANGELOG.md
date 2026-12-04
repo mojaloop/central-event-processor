@@ -2,6 +2,8 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.2.9](https://github.com/mojaloop/central-event-processor/compare/v12.2.8...v12.2.9) (2026-12-04)
+
 ### [12.2.8](https://github.com/mojaloop/central-event-processor/compare/v12.2.7...v12.2.8) (2026-10-10)
 
 
