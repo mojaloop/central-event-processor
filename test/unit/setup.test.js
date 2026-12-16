@@ -1,0 +1,173 @@
+'use strict'
+
+const Test = require('tapes')(require('tape'))
+const Sinon = require('sinon')
+const Proxyquire = require('proxyquire')
+const EventEmitter = require('node:events')
+const Rx = require('rxjs')
+
+const message = (action, payload = {}) => ({ value: { metadata: { event: { action } }, content: { payload } } })
+const commitMessage = message('commit')
+const flushPromises = () => new Promise(resolve => setImmediate(resolve))
+
+Test('setup', setupTest => {
+  let sandbox
+  let Database
+  let Consumer
+  let Producer
+  let Health
+  let Observables
+  let Utility
+  let server
+  let kafkaConsumer
+  let Setup
+
+  setupTest.beforeEach(t => {
+    sandbox = Sinon.createSandbox()
+    kafkaConsumer = new EventEmitter()
+    kafkaConsumer.commitMessageSync = sandbox.stub()
+    server = { stop: sandbox.stub().resolves() }
+    Database = { db: sandbox.stub().resolves(), disconnect: sandbox.stub().resolves() }
+    Consumer = {
+      registerNotificationHandler: sandbox.stub().resolves(true),
+      getConsumer: sandbox.stub().returns(kafkaConsumer),
+      isConsumerAutoCommitEnabled: sandbox.stub().returns(true),
+      disconnectAll: sandbox.stub().resolves()
+    }
+    Producer = { disconnectAll: sandbox.stub().resolves() }
+    Health = {
+      createHealthCheckServer: sandbox.stub().resolves(server),
+      defaultHealthHandler: sandbox.stub().returns(() => {})
+    }
+    Observables = {
+      CentralLedgerAPI: {
+        getDfspNotificationEndpointsObservable: sandbox.stub().returns(Rx.EMPTY),
+        getDfspNotificationEndpointsForLimitObservable: sandbox.stub().returns(Rx.EMPTY),
+        getParticipantEndpointsFromResponseObservable: sandbox.stub().returns(Rx.EMPTY),
+        getPositionsObservable: sandbox.stub().returns(Rx.EMPTY)
+      },
+      Rules: { ndcBreachObservable: sandbox.stub(), ndcAdjustmentObservable: sandbox.stub() },
+      Store: { getLimitsPerNameObservable: sandbox.stub() },
+      actionObservable: sandbox.stub(),
+      '@noCallThru': true
+    }
+    Utility = { produceGeneralMessage: sandbox.stub().resolves(true) }
+    Setup = Proxyquire('#src/setup', {
+      './lib/utility': Utility,
+      './lib/database': Database,
+      './lib/kafka/consumer': Consumer,
+      './lib/kafka/producer': Producer,
+      './observables': Observables,
+      '@mojaloop/central-services-health': Health
+    })
+    t.end()
+  })
+
+  setupTest.afterEach(t => {
+    sandbox.restore()
+    t.end()
+  })
+
+  setupTest.test('setup opens Mongo, the notification consumer and the health-check server, in that order', async test => {
+    await Setup.setup()
+
+    Sinon.assert.callOrder(Database.db, Consumer.registerNotificationHandler, Health.createHealthCheckServer)
+    test.ok(Consumer.getConsumer.calledOnce, 'gets the notification consumer')
+    test.equal(kafkaConsumer.listenerCount('message'), 3, 'subscribes three observables to the consumer')
+    test.end()
+  })
+
+  setupTest.test('setup commits each message itself when auto commit is disabled', async test => {
+    Consumer.isConsumerAutoCommitEnabled.returns(false)
+    await Setup.setup()
+
+    kafkaConsumer.emit('message', commitMessage)
+
+    test.equal(kafkaConsumer.commitMessageSync.callCount, 3, 'each subscribed observable commits the message')
+    test.ok(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.calledOnce, 'the commit pipeline handles the message')
+    test.end()
+  })
+
+  setupTest.test('setup republishes a message whose action failed, in each pipeline', async test => {
+    const passThrough = data => Rx.of(data)
+    Object.keys(Observables.CentralLedgerAPI).forEach(name => Observables.CentralLedgerAPI[name].callsFake(passThrough))
+    Observables.Rules.ndcBreachObservable.callsFake(passThrough)
+    Observables.Rules.ndcAdjustmentObservable.callsFake(passThrough)
+    Observables.Store.getLimitsPerNameObservable.callsFake(passThrough)
+    Observables.actionObservable.callsFake(data => Rx.of({ actionResult: data.value.metadata.event.action === 'commit', message: data }))
+    await Setup.setup()
+
+    kafkaConsumer.emit('message', commitMessage)
+    kafkaConsumer.emit('message', message('limit-adjustment', { limit: {} }))
+    kafkaConsumer.emit('message', message('settlement-transfer-position-change'))
+    await flushPromises()
+
+    test.equal(Utility.produceGeneralMessage.callCount, 2, 'republishes the two messages whose action failed')
+    test.end()
+  })
+
+  setupTest.test('setup resubscribes a pipeline after it errors', async test => {
+    Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.returns(Rx.throwError(() => new Error('ledger down')))
+    Observables.CentralLedgerAPI.getDfspNotificationEndpointsForLimitObservable.returns(Rx.throwError(() => new Error('ledger down')))
+    Observables.CentralLedgerAPI.getParticipantEndpointsFromResponseObservable.returns(Rx.throwError(() => new Error('ledger down')))
+    sandbox.stub(console, 'error')
+    await Setup.setup()
+
+    kafkaConsumer.emit('message', commitMessage)
+    kafkaConsumer.emit('message', message('limit-adjustment', { limit: {} }))
+    kafkaConsumer.emit('message', message('settlement-transfer-position-change'))
+
+    test.ok(kafkaConsumer.listenerCount('message') > 3, 'the failed pipelines subscribe to the consumer again')
+    test.end()
+  })
+
+  setupTest.test('stop closes what setup opened, in reverse order', async test => {
+    await Setup.setup()
+    await Setup.stop()
+
+    test.ok(server.stop.calledOnceWith({ timeout: 2000 }), 'stops the health-check server')
+    Sinon.assert.callOrder(server.stop, Consumer.disconnectAll, Producer.disconnectAll, Database.disconnect)
+    test.end()
+  })
+
+  setupTest.test('stop unsubscribes the observables', async test => {
+    await Setup.setup()
+    await Setup.stop()
+
+    kafkaConsumer.emit('message', commitMessage)
+
+    test.ok(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.notCalled, 'no pipeline handles a message after stop')
+    test.end()
+  })
+
+  setupTest.test('stop is idempotent', async test => {
+    await Setup.setup()
+    await Setup.stop()
+    await Setup.stop()
+
+    test.ok(server.stop.calledOnce, 'stops the health-check server once')
+    test.equal(Consumer.disconnectAll.callCount, 2, 'disconnectAll is safe to call again')
+    test.end()
+  })
+
+  setupTest.test('stop after a failed setup closes the clients that setup may have opened', async test => {
+    Consumer.registerNotificationHandler.rejects(new Error('broker down'))
+
+    try {
+      await Setup.setup()
+      test.fail('setup should reject')
+    } catch (err) {
+      test.equal(err.message, 'broker down', 'setup fails')
+    }
+    await Setup.stop()
+
+    test.ok(Health.createHealthCheckServer.notCalled, 'the health-check server never started')
+    test.ok(server.stop.notCalled, 'there is no health-check server to stop')
+    test.ok(Consumer.disconnectAll.calledOnce, 'disconnects the consumers')
+    test.ok(Producer.disconnectAll.calledOnce, 'disconnects the producers')
+    test.ok(Database.disconnect.calledOnce, 'closes the Mongo connection')
+    test.end()
+  })
+
+  setupTest.end()
+})

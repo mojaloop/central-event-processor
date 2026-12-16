@@ -42,27 +42,26 @@ const defaultConnectionString = config.mongo.user
   ? `mongodb://${config.mongo.user}:${config.mongo.password}@${config.mongo.uri}/${config.mongo.database}`
   : `mongodb://${config.mongo.uri}/${config.mongo.database}`
 
-const setupDb = (connectionString = defaultConnectionString) => {
-  const db = Mongoose.connection
+const setupDb = async (connectionString = defaultConnectionString) => {
+  try {
+    await Mongoose.connect(connectionString)
+  } catch (err) {
+    Logger.error('Connection with database failed with error', err)
+    throw err
+  }
+  Logger.info('Connection with database succeeded.')
+  return Mongoose.connection
+}
 
-  Mongoose.Promise = global.Promise
-
-  return new Promise((resolve, reject) => {
-    /* const connectionString = config.mongo.user ? `mongodb://${config.mongo.user}:${config.mongo.password}@${config.mongo.uri}/${config.mongo.database}` :
-        `mongodb://${config.mongo.uri}/${config.mongo.database}` */
-    Mongoose.connect(connectionString)
-    db.on('error', err => {
-      Logger.info('Connection with database failed with error', err)
-      db.close()
-
-      return reject(err)
-    })
-
-    db.once('open', () => {
-      Logger.info('Connection with database succeeded.')
-      return resolve(db)
-    })
-  })
+/**
+ * @function disconnect
+ *
+ * @description Closes the Mongo connection opened by db(). Does nothing when it is already closed.
+ */
+const disconnect = async () => {
+  await Mongoose.disconnect()
+  Logger.info('Connection with database closed.')
 }
 
 exports.db = setupDb
+exports.disconnect = disconnect

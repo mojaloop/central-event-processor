@@ -37,7 +37,9 @@
 const Logger = require('@mojaloop/central-services-logger')
 const HealthCheck = require('@mojaloop/central-services-shared').HealthCheck.HealthCheck
 
+const Database = require('./lib/database')
 const Consumer = require('./lib/kafka/consumer')
+const Producer = require('./lib/kafka/producer')
 const Utility = require('./lib/utility')
 const Rx = require('rxjs')
 const { filter, flatMap, catchError } = require('rxjs/operators')
@@ -50,8 +52,14 @@ const { createHealthCheckServer, defaultHealthHandler } = require('@mojaloop/cen
 const { getSubServiceHealthBroker, getSubServiceHealthDatastore } = require('./lib/healthCheck/subServiceHealth')
 const packageJson = require('../package.json')
 
+// How long stop() lets in-flight health-check requests finish before the server closes them
+const HEALTH_CHECK_SERVER_STOP_TIMEOUT_MS = 2000
+
+let healthCheckServer = null
+let subscriptions = []
+
 const setup = async () => {
-  await require('./lib/database').db()
+  await Database.db()
   await Consumer.registerNotificationHandler()
 
   const topicName = Utility.transformGeneralTopicName(Utility.ENUMS.NOTIFICATION, Utility.ENUMS.EVENT)
@@ -61,7 +69,7 @@ const setup = async () => {
     getSubServiceHealthBroker,
     getSubServiceHealthDatastore
   ])
-  await createHealthCheckServer(Config.get('PORT'), defaultHealthHandler(healthCheck))
+  healthCheckServer = await createHealthCheckServer(Config.get('PORT'), defaultHealthHandler(healthCheck))
 
   const topicObservable = Rx.Observable.create((observer) => {
     consumer.on('message', async (data) => {
@@ -83,7 +91,7 @@ const setup = async () => {
       })
     )
 
-  generalObservable.subscribe({
+  subscriptions.push(generalObservable.subscribe({
     next: async ({ actionResult, message }) => {
       if (!actionResult) {
         Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
@@ -94,7 +102,7 @@ const setup = async () => {
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)
-  })
+  }))
 
   const limitAdjustmentObservable = topicObservable
     .pipe(filter(data => data.value.metadata.event.action === 'limit-adjustment' && 'limit' in data.value.content.payload),
@@ -107,7 +115,7 @@ const setup = async () => {
       })
     )
 
-  limitAdjustmentObservable.subscribe({
+  subscriptions.push(limitAdjustmentObservable.subscribe({
     next: async ({ actionResult, message }) => {
       if (!actionResult) {
         Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
@@ -117,7 +125,7 @@ const setup = async () => {
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)
-  })
+  }))
 
   const settlementTransferPositionChangeObservable = topicObservable
     .pipe(filter(data => data.value.metadata.event.action === 'settlement-transfer-position-change'),
@@ -130,7 +138,7 @@ const setup = async () => {
       })
     )
 
-  settlementTransferPositionChangeObservable.subscribe({
+  subscriptions.push(settlementTransferPositionChangeObservable.subscribe({
     next: async ({ actionResult, message }) => {
       Logger.info('WE ARE IN')
       if (!actionResult) {
@@ -142,9 +150,30 @@ const setup = async () => {
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)
-  })
+  }))
+}
+
+/**
+ * @function stop
+ *
+ * @description Closes what setup() opened, in reverse order: the observable subscriptions, the
+ * health-check server, the Kafka consumers, the Kafka producers and the Mongo connection. Safe to
+ * call more than once and after a setup() that failed part way.
+ */
+const stop = async () => {
+  subscriptions.forEach(subscription => subscription.unsubscribe())
+  subscriptions = []
+  if (healthCheckServer) {
+    const server = healthCheckServer
+    healthCheckServer = null
+    await server.stop({ timeout: HEALTH_CHECK_SERVER_STOP_TIMEOUT_MS })
+  }
+  await Consumer.disconnectAll()
+  await Producer.disconnectAll()
+  await Database.disconnect()
 }
 
 module.exports = {
-  setup
+  setup,
+  stop
 }
