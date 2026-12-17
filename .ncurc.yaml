@@ -1,7 +1,2 @@
 ## Add a TODO comment indicating the reason for each rejected dependency upgrade added to this list, and what should be done to resolve it (i.e. handle it through a story, etc).
-reject: [
-  # TODO: hold audit-ci at 7.x. audit-ci 8 accepts its options only from the config file, and the
-  # mojaloop/build orb's vulnerability check runs `npm run audit:check -- -o json`, which 8 rejects.
-  # Lift this when the orb stops passing the flag.
-  "audit-ci"
-]
+reject: []
