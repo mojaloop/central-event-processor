@@ -121,7 +121,7 @@ Test('setup', setupTest => {
     test.end()
   })
 
-  setupTest.test('stop closes what setup opened, in reverse order', async test => {
+  setupTest.test('stop closes the server first, then the consumers, the producers and the database', async test => {
     await Setup.setup()
     await Setup.stop()
 
@@ -166,6 +166,29 @@ Test('setup', setupTest => {
     test.ok(Consumer.disconnectAll.calledOnce, 'disconnects the consumers')
     test.ok(Producer.disconnectAll.calledOnce, 'disconnects the producers')
     test.ok(Database.disconnect.calledOnce, 'closes the Mongo connection')
+    test.end()
+  })
+
+  setupTest.test('stop runs every step when some fail and reports the failures together', async test => {
+    await Setup.setup()
+    const serverError = new Error('server stop failed')
+    const consumerError = new Error('consumer disconnect failed')
+    server.stop.rejects(serverError)
+    Consumer.disconnectAll.rejects(consumerError)
+
+    try {
+      await Setup.stop()
+      test.fail('stop should reject')
+    } catch (err) {
+      test.ok(err instanceof AggregateError, 'throws an AggregateError')
+      test.equal(err.message, 'stop failed', 'with a stop failed message')
+      test.deepEqual(err.errors, [serverError, consumerError], 'carrying each failure in order')
+    }
+    test.ok(Producer.disconnectAll.calledOnce, 'still disconnects the producers')
+    test.ok(Database.disconnect.calledOnce, 'still closes the Mongo connection')
+
+    kafkaConsumer.emit('message', commitMessage)
+    test.ok(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.notCalled, 'still unsubscribes the observables')
     test.end()
   })
 

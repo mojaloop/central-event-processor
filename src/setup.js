@@ -156,21 +156,37 @@ const setup = async () => {
 /**
  * @function stop
  *
- * @description Closes what setup() opened, in reverse order: the observable subscriptions, the
- * health-check server, the Kafka consumers, the Kafka producers and the Mongo connection. Safe to
- * call more than once and after a setup() that failed part way.
+ * @description Closes what setup() opened: the health-check server first, then the observable
+ * subscriptions and the Kafka consumers, the Kafka producers and finally the Mongo connection. Every
+ * step runs even when an earlier one fails; the failures are thrown together at the end as an
+ * AggregateError. Safe to call more than once and after a setup() that failed part way.
  */
 const stop = async () => {
-  subscriptions.forEach(subscription => subscription.unsubscribe())
-  subscriptions = []
-  if (healthCheckServer) {
-    const server = healthCheckServer
-    healthCheckServer = null
-    await server.stop({ timeout: HEALTH_CHECK_SERVER_STOP_TIMEOUT_MS })
+  const steps = [
+    async () => {
+      if (!healthCheckServer) return
+      const server = healthCheckServer
+      healthCheckServer = null
+      await server.stop({ timeout: HEALTH_CHECK_SERVER_STOP_TIMEOUT_MS })
+    },
+    () => {
+      const active = subscriptions
+      subscriptions = []
+      active.forEach(subscription => subscription.unsubscribe())
+    },
+    () => Consumer.disconnectAll(),
+    () => Producer.disconnectAll(),
+    () => Database.disconnect()
+  ]
+  const failures = []
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (err) {
+      failures.push(err)
+    }
   }
-  await Consumer.disconnectAll()
-  await Producer.disconnectAll()
-  await Database.disconnect()
+  if (failures.length) throw new AggregateError(failures, 'stop failed')
 }
 
 module.exports = {

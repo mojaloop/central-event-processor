@@ -32,4 +32,4 @@ const { setup, stop } = require('./setup')
 
 // startingProcess owns the process exit: SIGINT/SIGTERM, an uncaught exception, an unhandled
 // rejection or a failed setup all run stop() to close the Kafka, Mongo and health-check clients
-Util.startingProcess(setup, stop)
+module.exports = Util.startingProcess(setup, stop)
