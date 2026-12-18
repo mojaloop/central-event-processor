@@ -72,7 +72,7 @@ const setup = async () => {
   healthCheckServer = await createHealthCheckServer(Config.get('PORT'), defaultHealthHandler(healthCheck))
 
   const topicObservable = Rx.Observable.create((observer) => {
-    consumer.on('message', async (data) => {
+    const listener = async (data) => {
       observer.next(data)
       // commitMessageSync throws when the commit fails (e.g. during a rebalance). Log it rather than
       // let it reject this listener, which nobody awaits: an unhandled rejection stops the service
@@ -83,7 +83,11 @@ const setup = async () => {
       } catch (err) {
         Logger.error(`Central Event Processor: commit failed on ${topicName}`, err)
       }
-    })
+    }
+    consumer.on('message', listener)
+    // Remove the listener when the pipeline unsubscribes: when it errors (catchError subscribes again,
+    // which adds a new listener) and on stop(), so no message is committed that nothing processes
+    return () => consumer.removeListener('message', listener)
   })
 
   const generalObservable = topicObservable

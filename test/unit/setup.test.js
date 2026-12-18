@@ -175,7 +175,20 @@ Test('setup', setupTest => {
     kafkaConsumer.emit('message', message('limit-adjustment', { limit: {} }))
     kafkaConsumer.emit('message', message('settlement-transfer-position-change'))
 
-    test.ok(kafkaConsumer.listenerCount('message') > 3, 'the failed pipelines subscribe to the consumer again')
+    test.equal(kafkaConsumer.listenerCount('message'), 3, 'each failed pipeline replaces its listener instead of adding one')
+    kafkaConsumer.emit('message', commitMessage)
+    test.equal(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.callCount, 2, 'the resubscribed pipeline handles the next message')
+    test.end()
+  })
+
+  setupTest.test('setup does not accumulate listeners when a pipeline keeps failing', async test => {
+    Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.returns(Rx.throwError(() => new Error('ledger down')))
+    await Setup.setup()
+
+    for (let i = 0; i < 15; i++) kafkaConsumer.emit('message', commitMessage)
+
+    test.equal(kafkaConsumer.listenerCount('message'), 3, 'one listener per pipeline after 15 failures')
+    test.equal(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.callCount, 15, 'each message is handled once')
     test.end()
   })
 
@@ -195,6 +208,19 @@ Test('setup', setupTest => {
     kafkaConsumer.emit('message', commitMessage)
 
     test.ok(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.notCalled, 'no pipeline handles a message after stop')
+    test.end()
+  })
+
+  setupTest.test('stop removes the message listeners, so a late message is neither processed nor committed', async test => {
+    Consumer.isConsumerAutoCommitEnabled.returns(false)
+    await Setup.setup()
+    await Setup.stop()
+
+    kafkaConsumer.emit('message', commitMessage)
+
+    test.equal(kafkaConsumer.listenerCount('message'), 0, 'no message listener is left on the consumer')
+    test.ok(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.notCalled, 'the message is not processed')
+    test.ok(kafkaConsumer.commitMessageSync.notCalled, 'the message is not committed')
     test.end()
   })
 
