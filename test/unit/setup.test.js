@@ -9,6 +9,15 @@ const Rx = require('rxjs')
 const message = (action, payload = {}) => ({ value: { metadata: { event: { action } }, content: { payload } } })
 const commitMessage = message('commit')
 const flushPromises = () => new Promise(resolve => setImmediate(resolve))
+const Logger = require('@mojaloop/central-services-logger')
+
+// Records the unhandled rejections raised while a test runs; under startingProcess each one stops the service
+const watchUnhandledRejections = () => {
+  const reasons = []
+  const listener = reason => reasons.push(reason)
+  process.on('unhandledRejection', listener)
+  return { reasons, stop: () => process.removeListener('unhandledRejection', listener) }
+}
 
 Test('setup', setupTest => {
   let sandbox
@@ -103,6 +112,55 @@ Test('setup', setupTest => {
     await flushPromises()
 
     test.equal(Utility.produceGeneralMessage.callCount, 2, 'republishes the two messages whose action failed')
+    test.end()
+  })
+
+  setupTest.test('setup logs a failed commit and keeps consuming', async test => {
+    Consumer.isConsumerAutoCommitEnabled.returns(false)
+    const commitError = new Error('Local: Erroneous state')
+    kafkaConsumer.commitMessageSync.throws(commitError)
+    const logError = sandbox.stub(Logger, 'error')
+    const unhandled = watchUnhandledRejections()
+    await Setup.setup()
+
+    kafkaConsumer.emit('message', commitMessage)
+    kafkaConsumer.emit('message', commitMessage)
+    await flushPromises()
+    await flushPromises()
+    unhandled.stop()
+
+    test.deepEqual(unhandled.reasons, [], 'no unhandled rejection escapes the listener')
+    test.equal(kafkaConsumer.commitMessageSync.callCount, 6, 'tries to commit every message in every listener')
+    test.ok(logError.calledWith('Central Event Processor: commit failed on topic-notification-event', commitError), 'logs the failed commit')
+    test.equal(Observables.CentralLedgerAPI.getDfspNotificationEndpointsObservable.callCount, 2, 'keeps handling messages')
+    test.end()
+  })
+
+  setupTest.test('setup logs a failed republish in each pipeline', async test => {
+    const passThrough = data => Rx.of(data)
+    Object.keys(Observables.CentralLedgerAPI).forEach(name => Observables.CentralLedgerAPI[name].callsFake(passThrough))
+    Observables.Rules.ndcBreachObservable.callsFake(passThrough)
+    Observables.Rules.ndcAdjustmentObservable.callsFake(passThrough)
+    Observables.Store.getLimitsPerNameObservable.callsFake(passThrough)
+    Observables.actionObservable.callsFake(data => Rx.of({ actionResult: false, message: data }))
+    const producerError = new Error('Producer error has occurred')
+    Utility.produceGeneralMessage.rejects(producerError)
+    const logError = sandbox.stub(Logger, 'error')
+    const unhandled = watchUnhandledRejections()
+    await Setup.setup()
+
+    kafkaConsumer.emit('message', commitMessage)
+    kafkaConsumer.emit('message', message('limit-adjustment', { limit: {} }))
+    kafkaConsumer.emit('message', message('settlement-transfer-position-change'))
+    await flushPromises()
+    await flushPromises()
+    unhandled.stop()
+
+    test.deepEqual(unhandled.reasons, [], 'no unhandled rejection escapes the next handlers')
+    test.equal(Utility.produceGeneralMessage.callCount, 3, 'tries to republish in each pipeline')
+    ;['commit', 'limit-adjustment', 'settlement-transfer-position-change'].forEach(pipeline => {
+      test.ok(logError.calledWith(`Central Event Processor: republishing a ${pipeline} message to topic-notification-event failed`, producerError), `logs the ${pipeline} failure`)
+    })
     test.end()
   })
 

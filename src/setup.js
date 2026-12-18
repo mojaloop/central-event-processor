@@ -74,8 +74,14 @@ const setup = async () => {
   const topicObservable = Rx.Observable.create((observer) => {
     consumer.on('message', async (data) => {
       observer.next(data)
-      if (!Consumer.isConsumerAutoCommitEnabled(topicName)) {
-        consumer.commitMessageSync(data)
+      // commitMessageSync throws when the commit fails (e.g. during a rebalance). Log it rather than
+      // let it reject this listener, which nobody awaits: an unhandled rejection stops the service
+      try {
+        if (!Consumer.isConsumerAutoCommitEnabled(topicName)) {
+          consumer.commitMessageSync(data)
+        }
+      } catch (err) {
+        Logger.error(`Central Event Processor: commit failed on ${topicName}`, err)
       }
     })
   })
@@ -93,12 +99,17 @@ const setup = async () => {
 
   subscriptions.push(generalObservable.subscribe({
     next: async ({ actionResult, message }) => {
-      if (!actionResult) {
-        Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
-        // TODO consider should we change the state and produce error message instead of republish?
-        await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+      // nobody awaits this handler, so a producer error would be an unhandled rejection
+      try {
+        if (!actionResult) {
+          Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
+          // TODO consider should we change the state and produce error message instead of republish?
+          await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+        }
+        Logger.info(actionResult)
+      } catch (err) {
+        Logger.error(`Central Event Processor: republishing a commit message to ${topicName} failed`, err)
       }
-      Logger.info(actionResult)
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)
@@ -117,11 +128,16 @@ const setup = async () => {
 
   subscriptions.push(limitAdjustmentObservable.subscribe({
     next: async ({ actionResult, message }) => {
-      if (!actionResult) {
-        Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
-        await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+      // nobody awaits this handler, so a producer error would be an unhandled rejection
+      try {
+        if (!actionResult) {
+          Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
+          await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+        }
+        Logger.info(actionResult)
+      } catch (err) {
+        Logger.error(`Central Event Processor: republishing a limit-adjustment message to ${topicName} failed`, err)
       }
-      Logger.info(actionResult)
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)
@@ -141,12 +157,17 @@ const setup = async () => {
   subscriptions.push(settlementTransferPositionChangeObservable.subscribe({
     next: async ({ actionResult, message }) => {
       Logger.info('WE ARE IN')
-      if (!actionResult) {
-        Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
-        // TODO we should change the state and produce error message instead of republish?
-        await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+      // nobody awaits this handler, so a producer error would be an unhandled rejection
+      try {
+        if (!actionResult) {
+          Logger.info(`action unsuccessful. Publishing the message to topic ${topicName}`)
+          // TODO we should change the state and produce error message instead of republish?
+          await Utility.produceGeneralMessage(TransferEventType.NOTIFICATION, TransferEventAction.EVENT, message, Utility.ENUMS.STATE.SUCCESS)
+        }
+        Logger.info(actionResult)
+      } catch (err) {
+        Logger.error(`Central Event Processor: republishing a settlement-transfer-position-change message to ${topicName} failed`, err)
       }
-      Logger.info(actionResult)
     },
     error: err => Logger.info('Error occured: ', err),
     completed: (value) => Logger.info('completed with value', value)

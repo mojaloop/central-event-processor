@@ -31,7 +31,7 @@
  ******/
 'use strict'
 
-const Rx = require('rxjs')
+const { asyncObservable } = require('../../lib/asyncObservable')
 const Logger = require('@mojaloop/central-services-logger')
 const MLNumber = require('@mojaloop/ml-number')
 const LimitModel = require('../../models/limits').limitModel
@@ -41,7 +41,7 @@ const Enums = require('../../lib/enum')
 const ErrorHandler = require('@mojaloop/central-services-error-handling')
 
 const getLimitPerNameObservable = ({ message }) => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('getLimitPerNameObservable', async observer => {
     try {
       const { limit, currency } = message.value.content.payload
       const name = message.value.from
