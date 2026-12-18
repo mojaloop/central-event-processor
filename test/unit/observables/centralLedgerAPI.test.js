@@ -393,7 +393,7 @@ test('centralLedgerAPI Tests : ', async centralLedgerAPITest => {
     const mod = rewireModule()
     mod.__set__('axios', { get: Sinon.stub().resolves({ data: [{ currency: 'USD', value: 900 }] }) })
     mod.__set__('LimitModel', { find: Sinon.stub().resolves([{ currency: 'USD', value: 1000 }]) })
-    const insertMany = Sinon.stub().callsFake((docs, cb) => cb(null, docs))
+    const insertMany = Sinon.stub().callsFake(async docs => docs)
     mod.__set__('CurrentPositionModel', { insertMany })
     const getPositionsObservable = mod.__get__('getPositionsObservable')
 
@@ -406,6 +406,7 @@ test('centralLedgerAPI Tests : ', async centralLedgerAPITest => {
     test.equal(result.positions[1].name, 'payeefsp')
     test.deepEqual(result.message, buildMessage())
     test.ok(insertMany.calledOnce)
+    test.equal(insertMany.firstCall.args.length, 1, 'awaits insertMany instead of passing a callback, which Mongoose 7+ rejects')
     test.end()
   })
 
@@ -428,7 +429,7 @@ test('centralLedgerAPI Tests : ', async centralLedgerAPITest => {
     const mod = rewireModule()
     mod.__set__('axios', { get: Sinon.stub().resolves({ data: [{ currency: 'USD', value: 900 }] }) })
     mod.__set__('LimitModel', { find: Sinon.stub().resolves([{ currency: 'USD', value: 1000 }]) })
-    mod.__set__('CurrentPositionModel', { insertMany: Sinon.stub().callsFake((docs, cb) => cb(new Error('db down'))) })
+    mod.__set__('CurrentPositionModel', { insertMany: Sinon.stub().rejects(new Error('db down')) })
     const getPositionsObservable = mod.__get__('getPositionsObservable')
 
     try {

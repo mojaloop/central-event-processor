@@ -27,19 +27,9 @@
  ******/
 'use strict'
 
-const setup = require('./setup').setup
-const Logger = require('@mojaloop/central-services-logger')
+const { Util } = require('@mojaloop/central-services-shared')
+const { setup, stop } = require('./setup')
 
-try {
-  // Lets have a catch-all for any unhandled Promises
-  process.on('unhandledRejection', (reason, promise) => {
-    // TODO: replace this with Logger
-    console.error('unhandledRejection - promise', promise)
-    Logger.error(`Event Stream Processor error ${reason}`)
-  })
-
-  // Setup the application
-  setup()
-} catch (err) {
-  Logger.info(`Notifier throws an error ${err}`)
-}
+// startingProcess owns the process exit: SIGINT/SIGTERM, an uncaught exception, an unhandled
+// rejection or a failed setup all run stop() to close the Kafka, Mongo and health-check clients
+module.exports = Util.startingProcess(setup, stop)

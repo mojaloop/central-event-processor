@@ -5,20 +5,23 @@
   "moderate": true,
   "allowlist": [ // NOTE: Please add as much information as possible to any items added to the allowList
     //
-    // Only one advisory in this tree has no usable fix. Everything else is patched with a
-    // real npm override in package.json rather than suppressed here.
+    // Every entry below is a dev/test-only path (test runners, coverage, nodemon) with no patched
+    // release in the major its consumer asks for. Everything else is patched with an npm override
+    // in package.json rather than suppressed here.
     //
-    // GHSA-vfj7-8cjw-p6xm - braces: no patched release exists in any major - the advisory
-    // covers "<= 3.0.3" and 3.0.3 is the newest version published. Its only path is
-    // nodemon@3.1.14 -> chokidar@3.6.0 -> braces. nodemon 3.1.14 is the latest release and
-    // still declares chokidar ^3. chokidar 4 has dropped braces, so forcing it was tried:
-    // unit tests still pass, but nodemon then crashes on its first restart with
-    // "spawn EBADF", while chokidar 3 restarts cleanly with the same harness. Dev-only
-    // watcher, never on a runtime path. Revisit when nodemon moves to chokidar 4 or
-    // braces 3.0.4 ships.
-    "GHSA-c859-jr93-m5j4",
-    "GHSA-3g3m-2fjr-6pw4",
+    // GHSA-c6wh-w8c3-cv3g - glob <= 14.0.5, fixed only in 14.0.6, with no fix in glob 6, 7 or 13.
+    // Paths: tapes@4.1.0 -> glob@6.0.4; tape@5.11.0 -> glob@7.2.3; standard@17.1.2 -> eslint@8 ->
+    // file-entry-cache -> flat-cache -> rimraf@3 -> glob@7.2.3; nyc@18.0.0 (and its rimraf@6 and
+    // test-exclude@8) -> glob@13.0.7. All are the newest releases and still ask for those majors.
+    "GHSA-c6wh-w8c3-cv3g",
+    // GHSA-qxr8-q827-836c - glob >= 13.0.5 <= 14.0.5, fixed only in 14.0.6. Path: nyc@18.0.0 (and
+    // its rimraf@6 and test-exclude@8) -> glob@13.0.7, the newest glob 13 release.
     "GHSA-qxr8-q827-836c",
-    "GHSA-g3hv-75wg-m249"
+    // GHSA-g3hv-75wg-m249 (minimatch >= 7.0.0 < 11.0.1) and GHSA-c859-jr93-m5j4 (minimatch
+    // >= 7.4.0 <= 11.0.7) - fixed only in minimatch 11. Paths: nodemon@3.1.14 -> minimatch@10.2.5;
+    // nyc@18.0.0 -> glob@13 / test-exclude@8 -> minimatch@10.2.5. Both ask for minimatch ^10, and
+    // the newest 10.x release (10.2.6) is still in both ranges.
+    "GHSA-g3hv-75wg-m249",
+    "GHSA-c859-jr93-m5j4"
   ]
 }

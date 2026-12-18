@@ -131,7 +131,23 @@ const getProducer = (topicName) => {
   }
 }
 
+/**
+ * @function disconnectAll
+ *
+ * @description Disconnects every connected producer from Kafka and forgets them, so a second call
+ * does nothing. Unlike disconnect(), it resolves only once each client has flushed and disconnected.
+ *
+ * @returns {Promise<void>}
+ */
+const disconnectAll = async () => {
+  const producers = Object.values(listOfProducers)
+  Object.keys(listOfProducers).forEach(topicName => delete listOfProducers[topicName])
+  await Promise.all(producers.map(producer => new Promise(resolve => producer.disconnect(resolve))))
+  Logger.info(`Producer::disconnectAll - disconnected ${producers.length} producer(s)`)
+}
+
 module.exports = {
+  disconnectAll,
   getProducer,
   produceMessage,
   disconnect

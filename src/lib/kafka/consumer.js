@@ -195,8 +195,24 @@ const isConnected = async topicName => {
   return true
 }
 
+/**
+ * @function disconnectAll
+ *
+ * @description Disconnects every registered consumer from Kafka and forgets them, so a second call
+ * does nothing. Resolves once each client has finished disconnecting.
+ *
+ * @returns {Promise<void>}
+ */
+const disconnectAll = async () => {
+  const consumers = new Set(Object.values(listOfConsumers).map(entry => entry.consumer))
+  Object.keys(listOfConsumers).forEach(topicName => delete listOfConsumers[topicName])
+  await Promise.all([...consumers].map(consumer => new Promise(resolve => consumer.disconnect(resolve))))
+  Logger.info(`Consumer::disconnectAll - disconnected ${consumers.size} consumer(s)`)
+}
+
 module.exports = {
   createHandler,
+  disconnectAll,
   getConsumer,
   getListOfTopics,
   isConsumerAutoCommitEnabled,

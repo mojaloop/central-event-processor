@@ -32,7 +32,7 @@
 'use strict'
 
 const axios = require('axios')
-const Rx = require('rxjs')
+const { asyncObservable } = require('../lib/asyncObservable')
 const Logger = require('@mojaloop/central-services-logger')
 const MLNumber = require('@mojaloop/ml-number')
 const Config = require('../lib/config')
@@ -128,7 +128,7 @@ const storeCurrentPositionForSettlementChange = async (message) => {
 
 // settlement position change
 const getParticipantEndpointsFromResponseObservable = message => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('getParticipantEndpointsFromResponseObservable', async observer => {
     /*
     payerFsp = message.value.from
     payeeFsp = message.value.to
@@ -233,7 +233,7 @@ const updateNotificationEndpointsFromResponse = async (name, notificationEndpoin
 
 // TODO rework per name and loop the message over from and to
 const getDfspNotificationEndpointsObservable = message => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('getDfspNotificationEndpointsObservable', async observer => {
     const payerFsp = message.value.from
     const payeeFsp = message.value.to
     try {
@@ -261,7 +261,7 @@ const getDfspNotificationEndpointsObservable = message => {
 }
 
 const getDfspNotificationEndpointsForLimitObservable = message => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('getDfspNotificationEndpointsForLimitObservable', async observer => {
     const fsp = message.value.from
     try {
       const [fspNotificationResponse, hubNotificationResponse] = await Promise.all([
@@ -298,7 +298,7 @@ const getPositionsObservable = ({ message }) => {
   const payeeFsp = message.value.to
   const transferId = message.value.id
   const messagePayload = JSON.stringify(message.value.content.payload)
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('getPositionsObservable', async observer => {
     try {
       const [payerPositionsResponse, payeePositionsResponse, payerLimits, payeeLimits] = await Promise.all([
         requestPositionPerName(payerFsp),
@@ -312,14 +312,12 @@ const getPositionsObservable = ({ message }) => {
       const payeePositions = getPositionsFromResponse(payeePositionsResponse)
       const payerCurrentPosition = prepareCurrentPosition(payerFsp, payerPositions, payerLimits, transferId, messagePayload)
       const payeeCurrentPosition = prepareCurrentPosition(payeeFsp, payeePositions, payeeLimits, transferId, messagePayload)
-      const positions = []
-      CurrentPositionModel.insertMany(payerCurrentPosition.concat(payeeCurrentPosition), function (err, docs) {
-        if (err) throw ErrorHandler.Factory.reformatFSPIOPError(err)
-        for (const doc of docs) {
-          positions.push(doc)
-        }
-        observer.next({ positions, message })
-      })
+      // Mongoose 7+ rejects a callback here, so await the inserted documents
+      const positions = await CurrentPositionModel.insertMany(payerCurrentPosition.concat(payeeCurrentPosition))
+        .catch(err => {
+          throw ErrorHandler.Factory.reformatFSPIOPError(err)
+        })
+      observer.next({ positions, message })
     } catch (err) {
       Logger.info(`PositionsObservable failed with error: ${err}`)
       observer.error(err)
