@@ -14,7 +14,8 @@ test('index', indexTest => {
       './setup': Setup
     })
 
-    test.ok(startingProcess.calledOnceWith(Setup.setup, Setup.stop), 'starts with setup and stops with stop')
+    Sinon.assert.calledOnceWithExactly(startingProcess, Setup.setup, Setup.stop)
+    test.pass('starts with setup and stops with stop')
     test.end()
   })
 

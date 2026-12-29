@@ -102,7 +102,8 @@ test('asyncObservable', asyncObservableTest => {
     await settle()
 
     test.equal(received, error, 'the subscriber receives the error')
-    test.ok(logError.calledOnceWith('ndcBreachObservable failed', error), 'logs it with the observable name')
+    Sinon.assert.calledOnceWithExactly(logError, 'ndcBreachObservable failed', error)
+    test.pass('logs it with the observable name')
     test.deepEqual(watcher.errors, [], 'raises no process error')
     test.end()
   })
