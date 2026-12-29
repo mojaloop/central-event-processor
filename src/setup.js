@@ -194,7 +194,7 @@ const stop = async () => {
       healthCheckServer = null
       await server.stop({ timeout: HEALTH_CHECK_SERVER_STOP_TIMEOUT_MS })
     },
-    () => {
+    async () => {
       const active = subscriptions
       subscriptions = []
       active.forEach(subscription => subscription.unsubscribe())

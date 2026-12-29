@@ -1,10 +1,10 @@
 'use strict'
 
-const Test = require('tapes')(require('tape'))
+const test = require('tapes')(require('tape'))
 const Sinon = require('sinon')
 const Proxyquire = require('proxyquire')
 
-Test('index', indexTest => {
+test('index', indexTest => {
   indexTest.test('hands setup and stop to Util.startingProcess', test => {
     const startingProcess = Sinon.stub()
     const Setup = { setup: Sinon.stub(), stop: Sinon.stub(), '@noCallThru': true }

@@ -1,6 +1,6 @@
 'use strict'
 
-const Test = require('tapes')(require('tape'))
+const test = require('tapes')(require('tape'))
 const Sinon = require('sinon')
 const Rx = require('rxjs')
 const { mergeMap, catchError } = require('rxjs/operators')
@@ -25,7 +25,7 @@ const watchProcessErrors = () => {
   }
 }
 
-Test('asyncObservable', asyncObservableTest => {
+test('asyncObservable', asyncObservableTest => {
   let sandbox
   let watcher
 
