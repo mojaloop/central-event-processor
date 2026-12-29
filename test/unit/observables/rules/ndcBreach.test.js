@@ -33,6 +33,8 @@ const Utility = require('#src/lib/utility')
 const LimitModel = require('#src/models/limits').limitModel
 const EventModel = require('#src/models/events').eventModel
 const ActionModel = require('#src/models/action').actionModel
+const Logger = require('@mojaloop/central-services-logger')
+const { ndcBreachObservable } = require('#src/observables/rules/ndcBreach')
 
 test('RxJs Observable Tests (Action Observable) : ', subTest => {
   Sinon.config = {
@@ -57,6 +59,27 @@ test('RxJs Observable Tests (Action Observable) : ', subTest => {
   subTest.test('TODO', t => {
     t.ok('do something here')
     t.end()
+  })
+
+  subTest.test('ndcBreachObservable logs and errors when the rules cannot be built, without an unhandled rejection', async test => {
+    LimitModel.findOne.resolves(null)
+    EventModel.findOne.resolves(null)
+    const logError = sandbox.stub(Logger, 'error')
+    const reasons = []
+    const listener = reason => reasons.push(reason)
+    process.on('unhandledRejection', listener)
+
+    const position = { name: 'dfsp1', currency: 'USD', percentage: 10, positionValue: '900.0000', id: 'position-1' }
+    const error = await new Promise(resolve => {
+      ndcBreachObservable({ positions: [position], message: {} }).subscribe({ error: resolve })
+    })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    process.removeListener('unhandledRejection', listener)
+
+    test.ok(error instanceof TypeError, 'the subscriber receives the error')
+    test.ok(logError.calledOnceWith('ndcBreachObservable failed', error), 'logs it')
+    test.deepEqual(reasons, [], 'no unhandled rejection escapes')
+    test.end()
   })
 
   subTest.end()

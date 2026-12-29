@@ -33,6 +33,19 @@ const Sinon = require('sinon')
 const ActionObservable = require('#src/observables/actions').actionObservable
 const ActionModel = require('#src/models/action').actionModel
 const NotificationModel = require('#src/models/notificationEndpoint').notificationEndpointModel
+const LimitModel = require('#src/models/limits').limitModel
+const Logger = require('@mojaloop/central-services-logger')
+const { scheduledClearRepetitionTask } = require('#src/observables/actions')
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 10))
+
+// Records the unhandled rejections raised while a test runs; under startingProcess each one stops the service
+const watchUnhandledRejections = () => {
+  const reasons = []
+  const listener = reason => reasons.push(reason)
+  process.on('unhandledRejection', listener)
+  return { reasons, stop: () => process.removeListener('unhandledRejection', listener) }
+}
 
 test('RxJs Observable Tests (Action Observable) : ', async actionTest => {
   Sinon.config = {
@@ -766,6 +779,68 @@ test('RxJs Observable Tests (Action Observable) : ', async actionTest => {
         assert.ok('Observer completed')
         assert.end()
       })
+  })
+
+  await actionTest.test('Should log a failed save of the previous action instead of rejecting', async assert => {
+    const params = {
+      fromEvent: '51bb793aca2ab77a3200000d',
+      dfsp: 'dfsp2',
+      action: 'sendmail',
+      notificationEndpointType: 'NET_DEBIT_CAP_THRESHOLD_BREACH_EMAIL',
+      repetitionsAllowed: 3
+    }
+    const saveError = new Error('mongo down')
+    ActionModel.findOne.resolves(Object.assign({}, actionModelJSON, { id: 'action-1', save: Sinon.stub().rejects(saveError) }))
+    const logError = sandbox.stub(Logger, 'error')
+    const unhandled = watchUnhandledRejections()
+
+    await new Promise((resolve, reject) => {
+      ActionObservable({ action: 'produceToKafkaTopic', params }).subscribe({ error: reject, complete: resolve })
+    })
+    await settle()
+    unhandled.stop()
+
+    assert.ok(Utility.produceGeneralMessage.calledOnce, 'still produces the notification')
+    assert.deepEqual(unhandled.reasons, [], 'no unhandled rejection escapes')
+    assert.ok(logError.calledWith('action observer failed to save action action-1', saveError), 'logs the failed save')
+    assert.end()
+  })
+
+  await actionTest.test('scheduledClearRepetitionTask logs a failed clear instead of rejecting', async assert => {
+    sandbox.stub(ActionModel, 'findById').returns({ populate: Sinon.stub().resolves(null) })
+    const logError = sandbox.stub(Logger, 'error')
+    const scheduledAction = { schedule: Sinon.stub() }
+    const unhandled = watchUnhandledRejections()
+
+    scheduledClearRepetitionTask.call(scheduledAction, 'action-1')
+    await settle()
+    unhandled.stop()
+
+    assert.deepEqual(unhandled.reasons, [], 'no unhandled rejection escapes')
+    assert.ok(logError.calledOnce, 'logs the failure')
+    assert.equal(logError.firstCall.args[0], 'Clear repetition for task id : action-1 failed', 'with the action id')
+    assert.ok(scheduledAction.schedule.notCalled, 'does not reschedule')
+    assert.end()
+  })
+
+  await actionTest.test('scheduledClearRepetitionTask logs a failed save and still reschedules', async assert => {
+    const saveError = new Error('mongo down')
+    const action = { isActive: true, fromEvent: { limitType: 'NET_DEBIT_CAP', name: 'dfsp1', currency: 'USD' }, save: Sinon.stub().rejects(saveError) }
+    sandbox.stub(ActionModel, 'findById').returns({ populate: Sinon.stub().resolves(action) })
+    sandbox.stub(LimitModel, 'findOne').resolves({ type: 'NET_DEBIT_CAP' })
+    const logError = sandbox.stub(Logger, 'error')
+    const scheduledAction = { schedule: Sinon.stub() }
+    const unhandled = watchUnhandledRejections()
+
+    scheduledClearRepetitionTask.call(scheduledAction, 'action-1')
+    await settle()
+    unhandled.stop()
+
+    assert.deepEqual(unhandled.reasons, [], 'no unhandled rejection escapes')
+    assert.equal(action.timesTriggered, 1, 'resets the repetitions')
+    assert.ok(scheduledAction.schedule.calledOnceWith('action-1', 60 * 60 * 1000), 'reschedules itself')
+    assert.ok(logError.calledOnceWith('Clear repetition for task id : action-1 failed to save the action', saveError), 'logs the failed save')
+    assert.end()
   })
 
   await actionTest.end()

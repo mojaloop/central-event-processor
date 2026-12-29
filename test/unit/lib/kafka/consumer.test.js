@@ -358,5 +358,38 @@ Test('Consumer', ConsumerTest => {
     registerTests.end()
   })
 
+  ConsumerTest.test('disconnectAll should', disconnectAllTest => {
+    disconnectAllTest.test('disconnect each consumer once and forget them', async test => {
+      // Arrange
+      const ConsumerProxy = rewire('#src/lib/kafka/consumer')
+      const disconnect = sandbox.stub(KafkaConsumer.prototype, 'disconnect').callsFake(cb => cb())
+      await ConsumerProxy.createHandler(['admin1', 'admin2'], { rdkafkaConf: {} })
+      await ConsumerProxy.createHandler('admin3', { rdkafkaConf: {} })
+
+      // Act
+      await ConsumerProxy.disconnectAll()
+
+      // Assert
+      test.equal(disconnect.callCount, 2, 'a consumer shared by two topics is disconnected once')
+      test.deepEqual(ConsumerProxy.getListOfTopics(), [], 'no consumers are left registered')
+      test.end()
+    })
+
+    disconnectAllTest.test('do nothing when no consumers are registered', async test => {
+      // Arrange
+      const ConsumerProxy = rewire('#src/lib/kafka/consumer')
+      const disconnect = sandbox.stub(KafkaConsumer.prototype, 'disconnect').callsFake(cb => cb())
+
+      // Act
+      await ConsumerProxy.disconnectAll()
+
+      // Assert
+      test.ok(disconnect.notCalled, 'nothing to disconnect')
+      test.end()
+    })
+
+    disconnectAllTest.end()
+  })
+
   ConsumerTest.end()
 })

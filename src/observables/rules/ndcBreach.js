@@ -32,7 +32,7 @@
 'use strict'
 
 const RuleEngine = require('json-rules-engine')
-const Rx = require('rxjs')
+const { asyncObservable } = require('../../lib/asyncObservable')
 const LimitModel = require('../../models/limits').limitModel
 const EventModel = require('../../models/events').eventModel
 const ActionModel = require('../../models/action').actionModel
@@ -87,7 +87,7 @@ const createRules = async (position) => {
 }
 
 const ndcBreachObservable = ({ positions, message }) => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('ndcBreachObservable', async observer => {
     for (const position of positions) {
       const { rules, dbEvent } = await createRules(position)
       rules.forEach(rule => engine.addRule(rule))

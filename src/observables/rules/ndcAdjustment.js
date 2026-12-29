@@ -32,7 +32,7 @@
 'use strict'
 
 const RuleEngine = require('json-rules-engine')
-const Rx = require('rxjs')
+const { asyncObservable } = require('../../lib/asyncObservable')
 const EventModel = require('../../models/events').eventModel
 const ActionModel = require('../../models/action').actionModel
 const ErrorHandler = require('@mojaloop/central-services-error-handling')
@@ -93,7 +93,7 @@ const createRules = async (limit) => {
 }
 
 const ndcAdjustmentObservable = (limit) => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('ndcAdjustmentObservable', async observer => {
     try {
       const { rules, event } = await createRules(limit)
       rules.forEach(rule => engine.addRule(rule)) // TODO check if it is a loop atm and if not remove the forEach and push

@@ -320,5 +320,38 @@ Test('Producer', producerTest => {
     produceMessageTest.end()
   })
 
+  producerTest.test('disconnectAll should', disconnectAllTest => {
+    disconnectAllTest.beforeEach(t => {
+      sandbox = Sinon.createSandbox()
+      sandbox.stub(KafkaProducer.prototype, 'connect').resolves()
+      sandbox.stub(KafkaProducer.prototype, 'sendMessage').resolves()
+      sandbox.stub(KafkaProducer.prototype, 'disconnect').callsFake(cb => cb())
+      t.end()
+    })
+
+    disconnectAllTest.afterEach(t => {
+      sandbox.restore()
+      t.end()
+    })
+
+    disconnectAllTest.test('wait for each producer to disconnect and forget them', async test => {
+      // Arrange
+      const ProducerProxy = rewire('#src/lib/kafka/producer')
+      await ProducerProxy.produceMessage(messageProtocol, { ...topicConf, topicName: 'topic1' }, config)
+      await ProducerProxy.produceMessage(messageProtocol, { ...topicConf, topicName: 'topic2' }, config)
+
+      // Act
+      await ProducerProxy.disconnectAll()
+      await ProducerProxy.disconnectAll()
+
+      // Assert
+      test.equal(KafkaProducer.prototype.disconnect.callCount, 2, 'each producer is disconnected once')
+      test.throws(() => ProducerProxy.getProducer('topic1'), /No producer found/, 'no producers are left registered')
+      test.end()
+    })
+
+    disconnectAllTest.end()
+  })
+
   producerTest.end()
 })

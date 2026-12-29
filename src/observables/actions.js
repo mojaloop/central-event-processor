@@ -32,6 +32,7 @@
 'use strict'
 
 const Rx = require('rxjs')
+const { asyncObservable } = require('../lib/asyncObservable')
 const Utility = require('../lib/utility')
 const Uuid = require('uuid4')
 const moment = require('moment')
@@ -93,7 +94,7 @@ const actionBuilder = (action) => {
 }
 
 const actionObservable = ({ action, params, message }) => {
-  return Rx.Observable.create(async observer => {
+  return asyncObservable('actionObservable', async observer => {
     try {
       if (action === 'finish') {
         return observer.complete({ actionResult: true })
@@ -117,7 +118,7 @@ const actionObservable = ({ action, params, message }) => {
           (Config.get('notificationMinutes').oscilateEvents.includes(params.notificationEndpointType))) {
           actionResult = await actionBuilder(action)({ payload })
           previousAction.timesTriggered++
-          previousAction.save()
+          previousAction.save().catch(err => Logger.error(`action observer failed to save action ${previousAction.id}`, err))
         } else {
           actionResult = previousAction
         }
@@ -125,7 +126,7 @@ const actionObservable = ({ action, params, message }) => {
         actionResult = await actionBuilder(action)({ payload }) // create new action
         if (Config.get('notificationMinutes').oscilateEvents.includes(params.notificationEndpointType)) {
           const actionCreated = await ActionModel.create({ triggeredBy: params.triggeredBy, fromEvent: params.fromEvent })
-          !params.isTest && Rx.asyncScheduler.schedule(clearRepetitionTask, resetPeriod * 60 * 1000, actionCreated.id) // loading the scheduler, clearRepetitionTask is executed after the period and actionCreated.id is sent as a parameter
+          !params.isTest && Rx.asyncScheduler.schedule(scheduledClearRepetitionTask, resetPeriod * 60 * 1000, actionCreated.id) // loading the scheduler, scheduledClearRepetitionTask is executed after the period and actionCreated.id is sent as a parameter
         } else {
           await ActionModel.create({ triggeredBy: params.triggeredBy, fromEvent: params.fromEvent, isActive: false })
         }
@@ -148,7 +149,7 @@ const clearRepetitionTask = async function (actionId) { // clears the timesTrigg
     })
     if (action.isActive && limit) {
       action.timesTriggered = 1
-      action.save()
+      action.save().catch(err => Logger.error(`Clear repetition for task id : ${actionId} failed to save the action`, err))
 
       // `this` references currently executing Action,
       // which we reschedule with new state and delay
@@ -160,4 +161,13 @@ const clearRepetitionTask = async function (actionId) { // clears the timesTrigg
   }
 }
 
-module.exports = { actionObservable, clearRepetitionTask }
+/**
+ * Runs clearRepetitionTask from the Rx async scheduler, which ignores the promise its work returns.
+ * A failure (e.g. Mongo unavailable or the action deleted) is logged here instead of becoming an
+ * unhandled rejection. `this` is the scheduled action, which clearRepetitionTask reschedules.
+ */
+const scheduledClearRepetitionTask = function (actionId) {
+  clearRepetitionTask.call(this, actionId).catch(err => Logger.error(`Clear repetition for task id : ${actionId} failed`, err))
+}
+
+module.exports = { actionObservable, clearRepetitionTask, scheduledClearRepetitionTask }
